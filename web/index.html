@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZPL Printer Emulator</title>
+  <style>
+    :root { color-scheme: light; font: 15px/1.5 system-ui, sans-serif; color: #17212b; background: #f2f5f8; }
+    * { box-sizing: border-box; }
+    body { max-width: 1080px; margin: 0 auto; padding: 28px 20px 48px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 22px; }
+    h1 { margin: 0; font-size: 25px; }
+    .status { color: #516170; font-size: 13px; }
+    .card { background: white; border: 1px solid #dbe3eb; border-radius: 10px; padding: 20px; margin-bottom: 18px; }
+    h2 { font-size: 17px; margin: 0 0 12px; }
+    textarea { width: 100%; min-height: 135px; resize: vertical; padding: 12px; border: 1px solid #c8d3dd; border-radius: 6px; font: 13px/1.5 ui-monospace, monospace; }
+    button { margin-top: 10px; padding: 9px 15px; border: 0; border-radius: 6px; background: #1769aa; color: white; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .message { min-height: 22px; color: #a33535; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .label { border: 1px solid #e0e5ea; border-radius: 8px; padding: 12px; background: #fafbfc; overflow: hidden; }
+    .label img { display: block; max-width: 100%; max-height: 340px; width: auto; margin: 4px auto 10px; background: white; box-shadow: 0 1px 5px #0002; }
+    .label time { display: block; color: #667684; font-size: 12px; margin-bottom: 5px; }
+    .label pre { max-height: 74px; overflow: auto; margin: 0; color: #374957; font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
+    .empty { color: #71808d; }
+    @media (max-width: 600px) { body { padding: 18px 12px; } header { align-items: flex-start; flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ZPL Printer Emulator</h1>
+    <div id="status" class="status">Connecting…</div>
+  </header>
+  <section class="card">
+    <h2>Preview ZPL</h2>
+    <form id="preview-form">
+      <textarea id="zpl" aria-label="ZPL label code" spellcheck="false">^XA
+^FO40,40^A0N,40,40^FDHello, ZPL!^FS
+^FO40,100^BY2
+^BCN,80,Y,N,N
+^FD1234567890^FS
+^XZ</textarea>
+      <button id="preview-button" type="submit">Render preview</button>
+      <div id="message" class="message" role="status"></div>
+    </form>
+    <small>Rendering uses the Labelary API. Labels sent to the TCP printer appear below.</small>
+  </section>
+  <section class="card">
+    <h2>Received labels <span id="count"></span></h2>
+    <div id="labels" class="grid"><p class="empty">Waiting for labels…</p></div>
+  </section>
+  <script>
+    const labels = document.querySelector("#labels");
+    const status = document.querySelector("#status");
+    const count = document.querySelector("#count");
+    const message = document.querySelector("#message");
+    const escapeHtml = value => value.replace(/[&<>"']/g, char => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+
+    async function refresh() {
+      try {
+        const [statusResponse, labelsResponse] = await Promise.all([
+          fetch("/api/status"), fetch("/api/labels")
+        ]);
+        if (!statusResponse.ok || !labelsResponse.ok) throw new Error("Server returned an error");
+        const info = await statusResponse.json();
+        const items = await labelsResponse.json();
+        status.textContent = `TCP ${info.printer_host}:${info.printer_port} · ${info.width_inches}″ × ${info.height_inches}″ · ${info.density} dpmm`;
+        count.textContent = `(${items.length})`;
+        labels.innerHTML = items.length ? items.map(label => `
+          <article class="label">
+            <time>${new Date(label.created_at * 1000).toLocaleString()}</time>
+            <img src="/api/labels/${label.id}.png" alt="Rendered ZPL label">
+            <pre>${escapeHtml(label.zpl)}</pre>
+          </article>`).join("") : '<p class="empty">No labels received yet.</p>';
+      } catch (error) {
+        status.textContent = `Connection error: ${error.message}`;
+      }
+    }
+
+    document.querySelector("#preview-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = document.querySelector("#preview-button");
+      button.disabled = true;
+      message.textContent = "";
+      try {
+        const response = await fetch("/api/preview", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: document.querySelector("#zpl").value
+        });
+        if (!response.ok) throw new Error(await response.text());
+        await refresh();
+      } catch (error) {
+        message.textContent = `Could not render label: ${error.message}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

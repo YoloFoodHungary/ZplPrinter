@@ -1,0 +1,38 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS (${{ matrix.target }})
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target "${{ matrix.target }}"
+      - name: Package binary
+        run: tar -czf "zpl-printer-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" zpl-printer
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: zpl-printer-${{ matrix.target }}
+          path: zpl-printer-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
